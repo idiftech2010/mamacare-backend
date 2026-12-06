@@ -93,6 +93,26 @@ function validateSymptoms(symptoms) {
   return { symptoms: normalized.filter((symptom) => symptom !== 'None') };
 }
 
+function validateCareStage(careStage, postpartumDay) {
+  const allowedStages = ['antenatal', 'delivery', 'postpartum'];
+  if (careStage !== undefined && !allowedStages.includes(careStage)) {
+    return { error: 'careStage must be antenatal, delivery, or postpartum' };
+  }
+
+  let normalizedPostpartumDay;
+  if (postpartumDay !== undefined && postpartumDay !== null && postpartumDay !== '') {
+    normalizedPostpartumDay = Number(postpartumDay);
+    if (!Number.isInteger(normalizedPostpartumDay) || normalizedPostpartumDay < 0) {
+      return { error: 'postpartumDay must be a non-negative whole number' };
+    }
+    if (careStage !== 'postpartum') {
+      return { error: 'postpartumDay can only be provided for postpartum care' };
+    }
+  }
+
+  return { careStage, postpartumDay: normalizedPostpartumDay };
+}
+
 function buildExpandedFeatureVector({ age, systolicBP, diastolicBP, bloodSugar, bodyTemp, heartRate, symptoms, previousPregnancyHistory }) {
   const history = normalizePreviousPregnancyHistory(previousPregnancyHistory);
   const vector = { age, systolicBP, diastolicBP, bloodSugar, bodyTemp, heartRate };
@@ -222,4 +242,4 @@ function buildRiskAssessment({ age, systolicBP, diastolicBP, bloodSugar, bloodSu
   };
 }
 
-module.exports = { buildRiskAssessment, getPreviousPregnancyOutcomeCode, normalizePreviousPregnancyHistory, validatePreviousPregnancyHistory, validateSymptoms };
+module.exports = { buildRiskAssessment, getPreviousPregnancyOutcomeCode, normalizePreviousPregnancyHistory, validateCareStage, validatePreviousPregnancyHistory, validateSymptoms };

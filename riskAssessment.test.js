@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const {
   buildRiskAssessment,
   getPreviousPregnancyOutcomeCode,
+  validateCareStage,
   validatePreviousPregnancyHistory,
   validateSymptoms,
 } = require('./riskAssessment');
@@ -59,6 +60,14 @@ test('rejects contradictory no-history selections', () => {
 test('rejects None symptom with another symptom', () => {
   assert.match(validateSymptoms(['None', 'Headache']).error, /None/);
   assert.deepEqual(validateSymptoms(['None']).symptoms, []);
+});
+
+test('validates delivery and postpartum stage details', () => {
+  assert.deepEqual(validateCareStage('antenatal', undefined), { careStage: 'antenatal', postpartumDay: undefined });
+  assert.deepEqual(validateCareStage('postpartum', '5'), { careStage: 'postpartum', postpartumDay: 5 });
+  assert.match(validateCareStage('postpartum', -1).error, /non-negative/);
+  assert.match(validateCareStage('delivery', 2).error, /only be provided/);
+  assert.match(validateCareStage('unknown').error, /careStage/);
 });
 
 test('uses multiple history categories in the expanded assessment', () => {

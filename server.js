@@ -10,7 +10,7 @@ const { v4: uuidv4 } = require('uuid');
 const fs = require('fs');
 const path = require('path');
 const OpenAI = require('openai');
-const { buildRiskAssessment, validatePreviousPregnancyHistory, validateSymptoms } = require('./riskAssessment');
+const { buildRiskAssessment, validateCareStage, validatePreviousPregnancyHistory, validateSymptoms } = require('./riskAssessment');
 
 const app = express();
 
@@ -437,9 +437,11 @@ app.put('/api/auth/me', authMiddleware, (req, res) => {
 
 // Submit risk assessment
 app.post('/api/risk-assessment', authMiddleware, (req, res) => {
-  const { age, systolicBP, diastolicBP, bloodSugar, bloodSugarUnit, bodyTemp, heartRate, pregnancyWeek, symptoms, notes, patientId, previousPregnancyHistory } = req.body;
+  const { age, systolicBP, diastolicBP, bloodSugar, bloodSugarUnit, bodyTemp, heartRate, pregnancyWeek, symptoms, notes, patientId, previousPregnancyHistory, careStage, postpartumDay } = req.body;
   const historyValidation = validatePreviousPregnancyHistory(previousPregnancyHistory);
   if (historyValidation.error) return res.status(400).json({ error: historyValidation.error });
+  const careStageValidation = validateCareStage(careStage, postpartumDay);
+  if (careStageValidation.error) return res.status(400).json({ error: careStageValidation.error });
   const symptomsValidation = validateSymptoms(symptoms);
   if (symptomsValidation.error) return res.status(400).json({ error: symptomsValidation.error });
   const users = readDB('users');
@@ -450,6 +452,7 @@ app.post('/api/risk-assessment', authMiddleware, (req, res) => {
     return res.status(400).json({ error: 'Invalid data: Out of physiological range' });
   }
   const pregnancyWeekNum = pregnancyWeek ? parseInt(pregnancyWeek, 10) : undefined;
+  const assessmentCareStage = careStageValidation.careStage || (pregnancyWeekNum ? 'antenatal' : undefined);
   const records = readDB('records');
   if (!targetUser) {
     return res.status(404).json({ error: 'Patient not found' });
@@ -534,7 +537,7 @@ app.post('/api/risk-assessment', authMiddleware, (req, res) => {
   const modelStartMemory = process.memoryUsage().heapUsed;
   const modelResult = buildRiskAssessment({
     age, systolicBP, diastolicBP, bloodSugar, bloodSugarUnit, bodyTemp, heartRate,
-    pregnancyWeek: pregnancyWeekNum,
+    pregnancyWeek: assessmentCareStage && assessmentCareStage !== 'antenatal' ? undefined : pregnancyWeekNum,
     symptoms: symptomsValidation.symptoms,
     previousPregnancyHistory: historyValidation.history,
     previousRisk: previousAssessment?.riskState ?? previousAssessment?.result?.riskState,
@@ -582,8 +585,10 @@ app.post('/api/risk-assessment', authMiddleware, (req, res) => {
     id: uuidv4(),
     userId: assessmentUserId,
     enteredBy: req.user.userId,
-    vitals: { age, systolicBP, diastolicBP, bloodSugar, bodyTemp, heartRate },
+    vitals: { age, systolicBP, diastolicBP, bloodSugar, bloodSugarUnit, bodyTemp, heartRate },
     pregnancyWeek: pregnancyWeekNum,
+    careStage: assessmentCareStage,
+    postpartumDay: careStageValidation.postpartumDay,
     symptoms: symptomsValidation.symptoms,
     previousPregnancyHistory: historyValidation.history,
     previousPregnancyOutcomeCode: historyValidation.history.previousPregnancyOutcomeCode,
@@ -943,7 +948,7 @@ app.get('/api/clinical/patients', authMiddleware, clinicalMiddleware, (req, res)
 
 app.get('/api/clinical/records', authMiddleware, clinicalMiddleware, (req, res) => {
   const records = readDB('records');
-  const visibleRecords = ['admin', 'superadmin'].includes(req.user.role)
+  const visibleRecords = ['admin', 'superadmin', 'clinician'].includes(req.user.role)
     ? records
     : records.filter(record => record.enteredBy === req.user.userId);
   res.json(visibleRecords);

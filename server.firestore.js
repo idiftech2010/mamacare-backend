@@ -10,7 +10,7 @@ const admin = require('firebase-admin');
 const fs = require('fs');
 const path = require('path');
 const OpenAI = require('openai');
-const { buildRiskAssessment, validatePreviousPregnancyHistory, validateSymptoms } = require('./riskAssessment');
+const { buildRiskAssessment, validateCareStage, validatePreviousPregnancyHistory, validateSymptoms } = require('./riskAssessment');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -437,9 +437,11 @@ app.put('/api/auth/me', authMiddleware, async (req, res) => {
 });
 
 app.post('/api/risk-assessment', authMiddleware, async (req, res) => {
-  const { age, systolicBP, diastolicBP, bloodSugar, bloodSugarUnit, bodyTemp, heartRate, pregnancyWeek, symptoms, notes, patientId, previousPregnancyHistory } = req.body;
+  const { age, systolicBP, diastolicBP, bloodSugar, bloodSugarUnit, bodyTemp, heartRate, pregnancyWeek, symptoms, notes, patientId, previousPregnancyHistory, careStage, postpartumDay } = req.body;
   const historyValidation = validatePreviousPregnancyHistory(previousPregnancyHistory);
   if (historyValidation.error) return res.status(400).json({ error: historyValidation.error });
+  const careStageValidation = validateCareStage(careStage, postpartumDay);
+  if (careStageValidation.error) return res.status(400).json({ error: careStageValidation.error });
   const symptomsValidation = validateSymptoms(symptoms);
   if (symptomsValidation.error) return res.status(400).json({ error: symptomsValidation.error });
   const assessmentUserId = req.user.role === 'data_entry' && patientId ? patientId : req.user.userId;
@@ -447,6 +449,7 @@ app.post('/api/risk-assessment', authMiddleware, async (req, res) => {
     return res.status(400).json({ error: 'Invalid data: Out of physiological range' });
   }
   const pregnancyWeekNum = pregnancyWeek ? parseInt(pregnancyWeek, 10) : undefined;
+  const assessmentCareStage = careStageValidation.careStage || (pregnancyWeekNum ? 'antenatal' : undefined);
   const users = await getAllDocs('users');
   const targetUser = users.find(user => user.id === assessmentUserId || user.patientId === assessmentUserId);
   if (!targetUser) return res.status(404).json({ error: 'Patient not found' });
@@ -525,7 +528,7 @@ app.post('/api/risk-assessment', authMiddleware, async (req, res) => {
   const modelStartMemory = process.memoryUsage().heapUsed;
   const modelResult = buildRiskAssessment({
     age, systolicBP, diastolicBP, bloodSugar, bloodSugarUnit, bodyTemp, heartRate,
-    pregnancyWeek: pregnancyWeekNum,
+    pregnancyWeek: assessmentCareStage && assessmentCareStage !== 'antenatal' ? undefined : pregnancyWeekNum,
     symptoms: symptomsValidation.symptoms,
     previousPregnancyHistory: historyValidation.history,
     previousRisk: previousAssessment?.riskState ?? previousAssessment?.result?.riskState,
@@ -573,8 +576,10 @@ app.post('/api/risk-assessment', authMiddleware, async (req, res) => {
     id: uuidv4(),
     userId: targetUser.id,
     enteredBy: req.user.userId,
-    vitals: { age, systolicBP, diastolicBP, bloodSugar, bodyTemp, heartRate },
+    vitals: { age, systolicBP, diastolicBP, bloodSugar, bloodSugarUnit, bodyTemp, heartRate },
     pregnancyWeek: pregnancyWeekNum,
+    careStage: assessmentCareStage,
+    postpartumDay: careStageValidation.postpartumDay,
     symptoms: symptomsValidation.symptoms,
     previousPregnancyHistory: historyValidation.history,
     previousPregnancyOutcomeCode: historyValidation.history.previousPregnancyOutcomeCode,
@@ -955,7 +960,7 @@ app.get('/api/clinical/patients', authMiddleware, clinicalMiddleware, async (req
 
 app.get('/api/clinical/records', authMiddleware, clinicalMiddleware, async (req, res) => {
   const records = await getAllDocs('records');
-  const visibleRecords = ['admin', 'superadmin'].includes(req.user.role)
+  const visibleRecords = ['admin', 'superadmin', 'clinician'].includes(req.user.role)
     ? records
     : records.filter(record => record.enteredBy === req.user.userId);
   res.json(visibleRecords);
